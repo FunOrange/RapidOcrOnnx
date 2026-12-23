@@ -23,6 +23,8 @@ typedef char OCR_BOOL;
 #endif
 #define TRUE 1
 #define FALSE 0
+// from OcrDetect and OcrDetectInput: OCR failed (see OcrGetLastError), while FALSE means it found no text
+#define OCR_ERROR (-1)
 
 typedef struct __ocr_param {
     int padding;
@@ -71,6 +73,19 @@ By default, nThreads should be the number of threads
 */
 _QM_OCR_API OCR_HANDLE
 OcrInit(const char *szDetModel, const char *szClsModel, const char *szRecModel, const char *szKeyPath, int nThreads);
+
+/*
+Like OcrInit, but runs on a GPU if gpuIndex is 0 or more. The DirectML build ignores which index it is and uses the
+fastest GPU. Returns NULL if that fails (see OcrGetLastError).
+*/
+_QM_OCR_API OCR_HANDLE
+OcrInitEx(const char *szDetModel, const char *szClsModel, const char *szRecModel, const char *szKeyPath, int nThreads,
+          int gpuIndex);
+
+/*
+Copies the reason the last call failed to szBuf, cut to nLen including the ending 0, and returns its full size.
+*/
+_QM_OCR_API int OcrGetLastError(char *szBuf, int nLen);
 
 _QM_OCR_API OCR_BOOL
 OcrDetect(OCR_HANDLE handle, const char *imgPath, const char *imgName, OCR_PARAM *pParam);

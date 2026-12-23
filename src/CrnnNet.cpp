@@ -3,10 +3,6 @@
 #include <fstream>
 #include <numeric>
 
-#ifdef __DIRECTML__
-#include <onnxruntime/core/providers/dml/dml_provider_factory.h>
-#endif
-
 void CrnnNet::setGpuIndex(int gpuIndex) {
 #ifdef __CUDA__
     if (gpuIndex >= 0) {
@@ -25,21 +21,7 @@ void CrnnNet::setGpuIndex(int gpuIndex) {
     }
 #endif
 
-#ifdef __DIRECTML__
-    if (gpuIndex >= 0) {
-        OrtSessionOptionsAppendExecutionProvider_DML(sessionOptions, gpuIndex);
-        printf("rec try to use GPU%d\n", gpuIndex);
-    }
-    else {
-        printf("rec use CPU\n");
-    }
-#endif
-}
-
-CrnnNet::~CrnnNet() {
-    delete session;
-    inputNamesPtr.clear();
-    outputNamesPtr.clear();
+    useGpu = gpuIndex >= 0;
 }
 
 void CrnnNet::setNumThread(int numOfThread) {
@@ -65,14 +47,12 @@ void CrnnNet::setNumThread(int numOfThread) {
 }
 
 void CrnnNet::initModel(const std::string &pathStr, const std::string &keysPath) {
-#ifdef _WIN32
-    std::wstring crnnPath = strToWstr(pathStr);
-    session = new Ort::Session(env, crnnPath.c_str(), sessionOptions);
-#else
-    session = new Ort::Session(env, pathStr.c_str(), sessionOptions);
-#endif
-    inputNamesPtr = getInputNames(session);
-    outputNamesPtr = getOutputNames(session);
+    session.init(pathStr, sessionOptions, useGpu, 6);
+    if (session.onGpu()) {
+        // throws here if the GPU can't run the model, so the caller can use the CPU instead
+        std::vector<float> blank(3 * dstHeight * gpuWidthStep);
+        session.run(blank, {1, 3, dstHeight, gpuWidthStep});
+    }
 
     //load keys
     std::ifstream in(keysPath.c_str());
@@ -126,17 +106,14 @@ TextLine CrnnNet::getTextLine(const cv::Mat &src) {
     int dstWidth = int((float) src.cols * scale);
     cv::Mat srcResize;
     resize(src, srcResize, cv::Size(dstWidth, dstHeight));
+    if (session.onGpu()) {
+        // pad to one of a few widths, so each only has to be compiled once. The gray becomes 0, as in training.
+        int paddedWidth = (dstWidth + gpuWidthStep - 1) / gpuWidthStep * gpuWidthStep;
+        cv::copyMakeBorder(srcResize, srcResize, 0, 0, 0, paddedWidth - dstWidth, cv::BORDER_CONSTANT,
+                           cv::Scalar(127.5, 127.5, 127.5));
+    }
     std::vector<float> inputTensorValues = substractMeanNormalize(srcResize, meanValues, normValues);
-    std::array<int64_t, 4> inputShape{1, srcResize.channels(), srcResize.rows, srcResize.cols};
-    auto memoryInfo = Ort::MemoryInfo::CreateCpu(OrtDeviceAllocator, OrtMemTypeCPU);
-    Ort::Value inputTensor = Ort::Value::CreateTensor<float>(memoryInfo, inputTensorValues.data(),
-                                                             inputTensorValues.size(), inputShape.data(),
-                                                             inputShape.size());
-    assert(inputTensor.IsTensor());
-    std::vector<const char *> inputNames = {inputNamesPtr.data()->get()};
-    std::vector<const char *> outputNames = {outputNamesPtr.data()->get()};
-    auto outputTensor = session->Run(Ort::RunOptions{nullptr}, inputNames.data(), &inputTensor,
-                                     inputNames.size(), outputNames.data(), outputNames.size());
+    auto outputTensor = session.run(inputTensorValues, {1, srcResize.channels(), srcResize.rows, srcResize.cols});
     assert(outputTensor.size() == 1 && outputTensor.front().IsTensor());
     std::vector<int64_t> outputShape = outputTensor[0].GetTensorTypeAndShapeInfo().GetShape();
     int64_t outputCount = std::accumulate(outputShape.begin(), outputShape.end(), 1,

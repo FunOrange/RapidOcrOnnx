@@ -34,7 +34,10 @@ void OcrLiteImpl::enableResultTxt(const char *path, const char *imgName) {
 
 void OcrLiteImpl::setGpuIndex(int gpuIndex) {
     dbNet.setGpuIndex(gpuIndex);
+#ifndef __DIRECTML__
+    // left on the CPU with DirectML: it's a tiny model, and not used at all without doAngle
     angleNet.setGpuIndex(gpuIndex);
+#endif
     crnnNet.setGpuIndex(gpuIndex);
 }
 

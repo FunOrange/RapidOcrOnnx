@@ -2,6 +2,16 @@
 
 #include "OcrLiteCApi.h"
 #include "OcrLiteImpl.h"
+#include <mutex>
+
+// why the last call failed; not per thread, because callers such as Go may move between threads
+static std::mutex lastErrorMutex;
+static std::string lastError;
+
+static void setLastError(const char *message) {
+    std::lock_guard<std::mutex> lock(lastErrorMutex);
+    lastError = message;
+}
 
 extern "C"
 {
@@ -11,19 +21,38 @@ typedef struct {
 } OCR_OBJ;
 
 _QM_OCR_API OCR_HANDLE
-OcrInit(const char *szDetModel, const char *szClsModel, const char *szRecModel, const char *szKeyPath, int nThreads) {
-
-    OCR_OBJ *pOcrObj = new OCR_OBJ;
-    if (pOcrObj) {
+OcrInitEx(const char *szDetModel, const char *szClsModel, const char *szRecModel, const char *szKeyPath, int nThreads,
+          int gpuIndex) {
+    OCR_OBJ *pOcrObj = nullptr;
+    // an exception must not reach the caller, which may not be C++
+    try {
+        pOcrObj = new OCR_OBJ;
         pOcrObj->OcrObj.setNumThread(nThreads);
-
+        pOcrObj->OcrObj.setGpuIndex(gpuIndex);
         pOcrObj->OcrObj.initModels(szDetModel, szClsModel, szRecModel, szKeyPath);
-
         return pOcrObj;
-    } else {
-        return nullptr;
+    } catch (const std::exception &e) {
+        setLastError(e.what());
+    } catch (...) {
+        setLastError("unknown error");
     }
+    delete pOcrObj;
+    return nullptr;
+}
 
+_QM_OCR_API OCR_HANDLE
+OcrInit(const char *szDetModel, const char *szClsModel, const char *szRecModel, const char *szKeyPath, int nThreads) {
+    return OcrInitEx(szDetModel, szClsModel, szRecModel, szKeyPath, nThreads, -1);
+}
+
+_QM_OCR_API int OcrGetLastError(char *szBuf, int nLen) {
+    std::lock_guard<std::mutex> lock(lastErrorMutex);
+    if (szBuf && nLen > 0) {
+        size_t n = (std::min)(lastError.size(), (size_t) nLen - 1);
+        memcpy(szBuf, lastError.data(), n);
+        szBuf[n] = 0;
+    }
+    return (int) lastError.size() + 1;
 }
 
 _QM_OCR_API OCR_BOOL
@@ -55,9 +84,15 @@ OcrDetect(OCR_HANDLE handle, const char *imgPath, const char *imgName, OCR_PARAM
     // if (Param.mostAngle == 0)
     //     Param.mostAngle = 1;
 
-    OcrResult result = pOcrObj->OcrObj.detect(imgPath, imgName, Param.padding, Param.maxSideLen,
-                                              Param.boxScoreThresh, Param.boxThresh, Param.unClipRatio,
-                                              Param.doAngle != 0, Param.mostAngle != 0);
+    OcrResult result;
+    try {
+        result = pOcrObj->OcrObj.detect(imgPath, imgName, Param.padding, Param.maxSideLen,
+                                        Param.boxScoreThresh, Param.boxThresh, Param.unClipRatio,
+                                        Param.doAngle != 0, Param.mostAngle != 0);
+    } catch (const std::exception &e) {
+        setLastError(e.what());
+        return OCR_ERROR;
+    }
     if (result.strRes.length() > 0) {
         pOcrObj->strRes = result.strRes;
         return TRUE;
@@ -99,19 +134,24 @@ OcrDetectInput(OCR_HANDLE handle, OCR_INPUT *input, OCR_PARAM *pParam, OCR_RESUL
         return FALSE;
     }
 
-    if(input->type == 0){
-        if(input->channels == 0){
-            return FALSE;
+    try {
+        if(input->type == 0){
+            if(input->channels == 0){
+                return FALSE;
+            }
+            result = pOcrObj->OcrObj.detectBitmap(input->data,input->width,input->height, input->channels, Param.padding, Param.maxSideLen,
+                                                            Param.boxScoreThresh, Param.boxThresh, Param.unClipRatio,
+                                                            Param.doAngle != 0, Param.mostAngle != 0);
         }
-        result = pOcrObj->OcrObj.detectBitmap(input->data,input->width,input->height, input->channels, Param.padding, Param.maxSideLen,
-                                                        Param.boxScoreThresh, Param.boxThresh, Param.unClipRatio,
-                                                        Param.doAngle != 0, Param.mostAngle != 0);
-    }
 
-    if(input->type == 1){
-        result= pOcrObj->OcrObj.detectImageBytes(input->data,input->dataLength, input->channels >= 3 ? 0 : 1, Param.padding, Param.maxSideLen,
-                                                 Param.boxScoreThresh, Param.boxThresh, Param.unClipRatio,
-                                                 Param.doAngle != 0, Param.mostAngle != 0);
+        if(input->type == 1){
+            result= pOcrObj->OcrObj.detectImageBytes(input->data,input->dataLength, input->channels >= 3 ? 0 : 1, Param.padding, Param.maxSideLen,
+                                                     Param.boxScoreThresh, Param.boxThresh, Param.unClipRatio,
+                                                     Param.doAngle != 0, Param.mostAngle != 0);
+        }
+    } catch (const std::exception &e) {
+        setLastError(e.what());
+        return OCR_ERROR;
     }
 
     if (result.strRes.length() > 0) {

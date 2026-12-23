@@ -18,12 +18,8 @@ void DbNet::setGpuIndex(int gpuIndex) {
         printf("det use CPU\n");
     }
 #endif
-}
 
-DbNet::~DbNet() {
-    delete session;
-    inputNamesPtr.clear();
-    outputNamesPtr.clear();
+    useGpu = gpuIndex >= 0;
 }
 
 void DbNet::setNumThread(int numOfThread) {
@@ -49,14 +45,8 @@ void DbNet::setNumThread(int numOfThread) {
 }
 
 void DbNet::initModel(const std::string &pathStr) {
-#ifdef _WIN32
-    std::wstring detPath = strToWstr(pathStr);
-    session = new Ort::Session(env, detPath.c_str(), sessionOptions);
-#else
-    session = new Ort::Session(env, pathStr.c_str(), sessionOptions);
-#endif
-    inputNamesPtr = getInputNames(session);
-    outputNamesPtr = getOutputNames(session);
+    // one size per OCR region, and a spare for switching between two
+    session.init(pathStr, sessionOptions, useGpu, 2);
 }
 
 std::vector<TextBox> findRsBoxes(const cv::Mat &predMat, const cv::Mat &dilateMat, ScaleParam &s,
@@ -123,16 +113,7 @@ DbNet::getTextBoxes(cv::Mat &src, ScaleParam &s, float boxScoreThresh, float box
     cv::Mat srcResize;
     resize(src, srcResize, cv::Size(s.dstWidth, s.dstHeight));
     std::vector<float> inputTensorValues = substractMeanNormalize(srcResize, meanValues, normValues);
-    std::array<int64_t, 4> inputShape{1, srcResize.channels(), srcResize.rows, srcResize.cols};
-    auto memoryInfo = Ort::MemoryInfo::CreateCpu(OrtDeviceAllocator, OrtMemTypeCPU);
-    Ort::Value inputTensor = Ort::Value::CreateTensor<float>(memoryInfo, inputTensorValues.data(),
-                                                             inputTensorValues.size(), inputShape.data(),
-                                                             inputShape.size());
-    assert(inputTensor.IsTensor());
-    std::vector<const char *> inputNames = {inputNamesPtr.data()->get()};
-    std::vector<const char *> outputNames = {outputNamesPtr.data()->get()};
-    auto outputTensor = session->Run(Ort::RunOptions{nullptr}, inputNames.data(), &inputTensor,
-                                     inputNames.size(), outputNames.data(), outputNames.size());
+    auto outputTensor = session.run(inputTensorValues, {1, srcResize.channels(), srcResize.rows, srcResize.cols});
     assert(outputTensor.size() == 1 && outputTensor.front().IsTensor());
     std::vector<int64_t> outputShape = outputTensor[0].GetTensorTypeAndShapeInfo().GetShape();
     int64_t outputCount = std::accumulate(outputShape.begin(), outputShape.end(), 1,
