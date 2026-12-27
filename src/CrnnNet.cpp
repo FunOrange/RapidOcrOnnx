@@ -46,8 +46,9 @@ void CrnnNet::setNumThread(int numOfThread) {
     sessionOptions.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
 }
 
-void CrnnNet::initModel(const std::string &pathStr, const std::string &keysPath) {
-    session.init(pathStr, sessionOptions, useGpu, 6);
+void CrnnNet::initModel(const std::string &pathStr, const std::string &keysPath,
+                        const std::shared_ptr<OcrGpu> &gpuDevice) {
+    session.init(pathStr, sessionOptions, useGpu, 6, gpuDevice);
     if (session.onGpu()) {
         // throws here if the GPU can't run the model, so the caller can use the CPU instead
         std::vector<float> blank(3 * dstHeight * gpuWidthStep);

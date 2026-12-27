@@ -13,7 +13,8 @@ public:
 
     void setGpuIndex(int gpuIndex);
 
-    void initModel(const std::string &pathStr, const std::string &keysPath);
+    void initModel(const std::string &pathStr, const std::string &keysPath,
+                   const std::shared_ptr<OcrGpu> &gpuDevice);
 
     std::vector<TextLine> getTextLines(std::vector<cv::Mat> &partImg, const char *path, const char *imgName);
 

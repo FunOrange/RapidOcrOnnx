@@ -45,13 +45,14 @@ bool OcrLiteImpl::initModels(const std::string &detPath, const std::string &clsP
                          const std::string &recPath, const std::string &keysPath) {
     Logger("=====Init Models=====\n");
     Logger("--- Init DbNet ---\n");
-    dbNet.initModel(detPath);
+    auto gpuDevice = std::make_shared<OcrGpu>();
+    dbNet.initModel(detPath, gpuDevice);
 
     Logger("--- Init AngleNet ---\n");
     angleNet.initModel(clsPath);
 
     Logger("--- Init CrnnNet ---\n");
-    crnnNet.initModel(recPath, keysPath);
+    crnnNet.initModel(recPath, keysPath, gpuDevice);
 
     Logger("Init Models Success!\n");
     return true;

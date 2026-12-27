@@ -12,7 +12,7 @@ public:
 
     void setGpuIndex(int gpuIndex);
 
-    void initModel(const std::string &pathStr);
+    void initModel(const std::string &pathStr, const std::shared_ptr<OcrGpu> &gpuDevice);
 
     std::vector<TextBox> getTextBoxes(cv::Mat &src, ScaleParam &s, float boxScoreThresh,
                                       float boxThresh, float unClipRatio);

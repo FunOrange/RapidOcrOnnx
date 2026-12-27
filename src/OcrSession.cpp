@@ -24,12 +24,38 @@ static void checkDirectMLLoads() {
         }
     }
 }
+
+static Ort::SessionOptions createGpuOptions() {
+    Ort::SessionOptions options;
+    options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
+    // both required by DirectML
+    options.DisableMemPattern();
+    options.SetExecutionMode(ORT_SEQUENTIAL);
+    // the CPU has next to nothing to do; by default, each session would start a thread per core
+    options.SetIntraOpNumThreads(1);
+    // the fastest GPU, whichever index it has: on laptops, GPU 0 is often the slower integrated one
+    const OrtDmlApi *dml = nullptr;
+    Ort::ThrowOnError(Ort::GetApi().GetExecutionProviderApi("DML", ORT_API_VERSION,
+                                                            reinterpret_cast<const void **>(&dml)));
+    OrtDmlDeviceOptions device{OrtDmlPerformancePreference::HighPerformance, OrtDmlDeviceFilter::Gpu};
+    Ort::ThrowOnError(dml->SessionOptionsAppendExecutionProvider_DML2(options, &device));
+    return options;
+}
 #endif
 
-void OcrSession::init(const std::string &modelPath, const Ort::SessionOptions &options, bool gpu, size_t maxSessions) {
+void OcrSession::init(const std::string &modelPath, const Ort::SessionOptions &options, bool gpu, size_t maxSessions,
+                      const std::shared_ptr<OcrGpu> &device) {
     path = modelPath;
     maxGpuSessions = maxSessions;
-    anySize = createSession(env, path, options);
+    gpuDevice = device;
+    Ort::SessionOptions sessionOptions = options.Clone();
+    if (!gpu) {
+        // The arena keeps the most memory any run needed, plus more for each new input size: hundreds of MB.
+        // Without it, that memory is freed after each run, and runs take about 10% longer.
+        // Memory patterns must stay on: with both off, runs take about 40% longer.
+        sessionOptions.DisableCpuMemArena();
+    }
+    anySize = createSession(env, path, sessionOptions);
     Ort::AllocatorWithDefaultOptions allocator;
     inputName = anySize->GetInputNameAllocated(0, allocator).get();
     outputName = anySize->GetOutputNameAllocated(0, allocator).get();
@@ -54,22 +80,15 @@ Ort::Session &OcrSession::sessionFor(const InputShape &shape) {
             }
         }
 
-        Ort::SessionOptions options;
-        options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
-        // both required by DirectML
-        options.DisableMemPattern();
-        options.SetExecutionMode(ORT_SEQUENTIAL);
+        if (!gpuDevice->options) {
+            gpuDevice->options.reset(new Ort::SessionOptions(createGpuOptions()));
+        }
+        Ort::SessionOptions options = gpuDevice->options->Clone();
         for (size_t i = 0; i < openDimensions.size(); ++i) {
             if (!openDimensions[i].empty()) {
                 options.AddFreeDimensionOverrideByName(openDimensions[i].c_str(), shape[i]);
             }
         }
-        // the fastest GPU, whichever index it has: on laptops, GPU 0 is often the slower integrated one
-        const OrtDmlApi *dml = nullptr;
-        Ort::ThrowOnError(Ort::GetApi().GetExecutionProviderApi("DML", ORT_API_VERSION,
-                                                                reinterpret_cast<const void **>(&dml)));
-        OrtDmlDeviceOptions device{OrtDmlPerformancePreference::HighPerformance, OrtDmlDeviceFilter::Gpu};
-        Ort::ThrowOnError(dml->SessionOptionsAppendExecutionProvider_DML2(options, &device));
 
         if (gpuSessions.size() >= maxGpuSessions) {
             gpuSessions.pop_back(); // first, to free its memory

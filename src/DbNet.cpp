@@ -44,9 +44,9 @@ void DbNet::setNumThread(int numOfThread) {
     sessionOptions.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
 }
 
-void DbNet::initModel(const std::string &pathStr) {
+void DbNet::initModel(const std::string &pathStr, const std::shared_ptr<OcrGpu> &gpuDevice) {
     // one size per OCR region, and a spare for switching between two
-    session.init(pathStr, sessionOptions, useGpu, 2);
+    session.init(pathStr, sessionOptions, useGpu, 2, gpuDevice);
 }
 
 std::vector<TextBox> findRsBoxes(const cv::Mat &predMat, const cv::Mat &dilateMat, ScaleParam &s,
