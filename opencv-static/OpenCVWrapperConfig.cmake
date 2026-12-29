@@ -1,5 +1,7 @@
 if (WIN32)
-    if (CMAKE_CL_64)
+    if (CMAKE_GENERATOR_PLATFORM MATCHES "^[Aa][Rr][Mm]64$")
+        set(OpenCV_DIR "${CMAKE_CURRENT_LIST_DIR}/windows-arm64")
+    elseif (CMAKE_CL_64)
         message("配置WINDOWS OpenCV x64 路径: ${CMAKE_CURRENT_LIST_DIR}/windows-x64")
         set(OpenCV_DIR "${CMAKE_CURRENT_LIST_DIR}/windows-x64")
     else ()

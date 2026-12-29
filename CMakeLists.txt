@@ -34,6 +34,12 @@ else ()
     add_definitions("-Wall")
 endif ()
 
+# windows-x64, or windows-arm64 with -A arm64
+set(WINDOWS_LIBS windows-x64)
+if (CMAKE_GENERATOR_PLATFORM MATCHES "^[Aa][Rr][Mm]64$")
+    set(WINDOWS_LIBS windows-arm64)
+endif ()
+
 # OnnxRuntime (manual linking for prebuilt binaries)
 if (OCR_ONNX STREQUAL "CPU")
     set(ONNXRUNTIME_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/onnxruntime-static/windows-x64/include")
@@ -42,8 +48,8 @@ elseif (OCR_ONNX STREQUAL "CUDA") # CUDA
     set(ONNXRUNTIME_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/onnxruntime-gpu/windows-x64/include")
     set(ONNXRUNTIME_LIB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/onnxruntime-gpu/windows-x64/lib")
 elseif (OCR_ONNX STREQUAL "DIRECTML") # DIRECTML
-    set(ONNXRUNTIME_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/onnxruntime-DirectML/windows-x64/include")
-    set(ONNXRUNTIME_LIB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/onnxruntime-DirectML/windows-x64/lib")
+    set(ONNXRUNTIME_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/onnxruntime-DirectML/${WINDOWS_LIBS}/include")
+    set(ONNXRUNTIME_LIB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/onnxruntime-DirectML/${WINDOWS_LIBS}/lib")
 endif ()
 include_directories(${ONNXRUNTIME_INCLUDE_DIR})
 include_directories(${ONNXRUNTIME_INCLUDE_DIR}/onnxruntime/core/session) # dml_provider_factory.h needs it
