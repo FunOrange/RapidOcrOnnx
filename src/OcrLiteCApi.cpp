@@ -174,6 +174,9 @@ OcrDetectInput(OCR_HANDLE handle, OCR_INPUT *input, OCR_PARAM *pParam, OCR_RESUL
             std::copy(textBlock.charScores.begin(), textBlock.charScores.end(), charScore);
             rawArray[i].charScores = charScore;
             rawArray[i].charScoresLength = textBlock.charScores.size();
+            auto* charPositions = static_cast<float*>(calloc(textBlock.charPositions.size(), sizeof(float)));
+            std::copy(textBlock.charPositions.begin(), textBlock.charPositions.end(), charPositions);
+            rawArray[i].charPositions = charPositions;
             auto * boxPoint= static_cast<OCR_POINT*>(calloc(textBlock.boxPoint.size(), sizeof (OCR_POINT)));
             for(size_t boxPointIdx = 0; boxPointIdx < textBlock.boxPoint.size(); boxPointIdx++){
                 boxPoint[boxPointIdx].x = textBlock.boxPoint[boxPointIdx].x;
@@ -199,6 +202,7 @@ OcrFreeResult(OCR_RESULT *result) {
     if(result && result->textBlocksLength && result->textBlocks){
         for(int i = 0; i < result->textBlocksLength; i++){
             free(result->textBlocks[i].charScores);
+            free(result->textBlocks[i].charPositions);
             free(result->textBlocks[i].text);
             free(result->textBlocks[i].boxPoint);
         }

@@ -32,7 +32,7 @@ private:
 
     std::vector<std::string> keys;
 
-    TextLine scoreToTextLine(const std::vector<float> &outputData, size_t h, size_t w);
+    TextLine scoreToTextLine(const std::vector<float> &outputData, size_t h, size_t w, float paddedRatio);
 
     TextLine getTextLine(const cv::Mat &src);
 };

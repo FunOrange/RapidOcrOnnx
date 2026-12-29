@@ -75,11 +75,14 @@ inline static size_t argmax(ForwardIterator first, ForwardIterator last) {
     return std::distance(first, std::max_element(first, last));
 }
 
-TextLine CrnnNet::scoreToTextLine(const std::vector<float> &outputData, size_t h, size_t w) {
+TextLine CrnnNet::scoreToTextLine(const std::vector<float> &outputData, size_t h, size_t w, float paddedRatio) {
     auto keySize = keys.size();
     auto dataSize = outputData.size();
     std::string strRes;
     std::vector<float> scores;
+    std::vector<float> positions;
+    size_t charStart = 0;
+    bool inChar = false;
     size_t lastIndex = 0;
     size_t maxIndex;
     float maxValue;
@@ -96,10 +99,20 @@ TextLine CrnnNet::scoreToTextLine(const std::vector<float> &outputData, size_t h
         if (maxIndex > 0 && maxIndex < keySize && (!(i > 0 && maxIndex == lastIndex))) {
             scores.emplace_back(maxValue);
             strRes.append(keys[maxIndex]);
+            positions.emplace_back(0.f);
+            charStart = i;
+            inChar = true;
+        } else if (maxIndex != lastIndex) {
+            inChar = false;
+        }
+        if (inChar) {
+            // a character can span several steps: its middle is that of the steps so far
+            float middle = float(charStart + i + 1) / 2 / float(h) * paddedRatio;
+            positions.back() = std::min(middle, 1.f);
         }
         lastIndex = maxIndex;
     }
-    return {strRes, scores};
+    return {strRes, scores, positions};
 }
 
 TextLine CrnnNet::getTextLine(const cv::Mat &src) {
@@ -107,11 +120,13 @@ TextLine CrnnNet::getTextLine(const cv::Mat &src) {
     int dstWidth = int((float) src.cols * scale);
     cv::Mat srcResize;
     resize(src, srcResize, cv::Size(dstWidth, dstHeight));
+    float paddedRatio = 1; // how much wider the model's input is than the line
     if (session.onGpu()) {
         // pad to one of a few widths, so each only has to be compiled once. The gray becomes 0, as in training.
         int paddedWidth = (dstWidth + gpuWidthStep - 1) / gpuWidthStep * gpuWidthStep;
         cv::copyMakeBorder(srcResize, srcResize, 0, 0, 0, paddedWidth - dstWidth, cv::BORDER_CONSTANT,
                            cv::Scalar(127.5, 127.5, 127.5));
+        paddedRatio = float(paddedWidth) / float(dstWidth);
     }
     std::vector<float> inputTensorValues = substractMeanNormalize(srcResize, meanValues, normValues);
     auto outputTensor = session.run(inputTensorValues, {1, srcResize.channels(), srcResize.rows, srcResize.cols});
@@ -121,7 +136,7 @@ TextLine CrnnNet::getTextLine(const cv::Mat &src) {
                                           std::multiplies<int64_t>());
     float *floatArray = outputTensor.front().GetTensorMutableData<float>();
     std::vector<float> outputData(floatArray, floatArray + outputCount);
-    return scoreToTextLine(outputData, outputShape[1], outputShape[2]);
+    return scoreToTextLine(outputData, outputShape[1], outputShape[2], paddedRatio);
 }
 
 std::vector<TextLine> CrnnNet::getTextLines(std::vector<cv::Mat> &partImg, const char *path, const char *imgName) {

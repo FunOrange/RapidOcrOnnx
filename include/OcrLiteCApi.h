@@ -60,6 +60,8 @@ typedef struct {
     unsigned long long textLength;
     double crnnTime;
     double blockTime;
+    // the middle of each character along the line, from 0 (the box's start) to 1; as many as charScores
+    float *charPositions;
 } TEXT_BLOCK;
 typedef struct {
     double dbNetTime;

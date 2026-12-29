@@ -239,8 +239,13 @@ OcrResult OcrLiteImpl::detect(const char *path, const char *imgName,
         boxPoint[1] = cv::Point(textBoxes[i].boxPoint[1].x - padding, textBoxes[i].boxPoint[1].y - padding);
         boxPoint[2] = cv::Point(textBoxes[i].boxPoint[2].x - padding, textBoxes[i].boxPoint[2].y - padding);
         boxPoint[3] = cv::Point(textBoxes[i].boxPoint[3].x - padding, textBoxes[i].boxPoint[3].y - padding);
+        if (angles[i].index == 1) {
+            // it was read upside down, from the box's end to its start
+            for (float &position: textLines[i].charPositions) position = 1 - position;
+        }
         TextBlock textBlock{boxPoint, textBoxes[i].score, angles[i].index, angles[i].score,
-                            angles[i].time, textLines[i].text, textLines[i].charScores, textLines[i].time,
+                            angles[i].time, textLines[i].text, textLines[i].charScores,
+                            textLines[i].charPositions, textLines[i].time,
                             angles[i].time + textLines[i].time};
         textBlocks.emplace_back(textBlock);
     }
