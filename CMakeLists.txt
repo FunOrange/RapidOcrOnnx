@@ -24,6 +24,10 @@ endif ()
 
 #set(CMAKE_CXX_STANDARD 11)
 add_definitions(-DUNICODE -D_UNICODE)
+if (MSVC)
+    # the sources' comments aren't readable in every system code page
+    add_compile_options(/utf-8)
+endif ()
 if (CMAKE_BUILD_TYPE STREQUAL "Debug")
     add_definitions("-Wall -g -O0")
 else ()
@@ -42,6 +46,7 @@ elseif (OCR_ONNX STREQUAL "DIRECTML") # DIRECTML
     set(ONNXRUNTIME_LIB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/onnxruntime-DirectML/windows-x64/lib")
 endif ()
 include_directories(${ONNXRUNTIME_INCLUDE_DIR})
+include_directories(${ONNXRUNTIME_INCLUDE_DIR}/onnxruntime/core/session) # dml_provider_factory.h needs it
 link_directories(${ONNXRUNTIME_LIB_DIR})
 set(ONNXRUNTIME_LIBS onnxruntime)
 
@@ -111,6 +116,7 @@ if (OCR_BENCHMARK AND (OCR_OUTPUT STREQUAL "BIN"))
             src/DbNet.cpp
             src/getopt.cpp
             src/OcrLiteImpl.cpp
+            src/OcrSession.cpp
             src/OcrLite.cpp
             src/OcrUtils.cpp)
     target_link_libraries(benchmark ${ONNXRUNTIME_LIBS} ${OpenCV_LIBS})

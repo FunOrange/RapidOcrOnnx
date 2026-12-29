@@ -27,6 +27,8 @@ struct Angle {
 struct TextLine {
     std::string text;
     std::vector<float> charScores;
+    // the middle of each character along the line, from 0 (its start) to 1
+    std::vector<float> charPositions;
     double time;
 };
 
@@ -38,6 +40,7 @@ struct TextBlock {
     double angleTime;
     std::string text;
     std::vector<float> charScores;
+    std::vector<float> charPositions; // as in TextLine
     double crnnTime;
     double blockTime;
 };

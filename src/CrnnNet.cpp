@@ -3,10 +3,6 @@
 #include <fstream>
 #include <numeric>
 
-#ifdef __DIRECTML__
-#include <onnxruntime/core/providers/dml/dml_provider_factory.h>
-#endif
-
 void CrnnNet::setGpuIndex(int gpuIndex) {
 #ifdef __CUDA__
     if (gpuIndex >= 0) {
@@ -25,21 +21,7 @@ void CrnnNet::setGpuIndex(int gpuIndex) {
     }
 #endif
 
-#ifdef __DIRECTML__
-    if (gpuIndex >= 0) {
-        OrtSessionOptionsAppendExecutionProvider_DML(sessionOptions, gpuIndex);
-        printf("rec try to use GPU%d\n", gpuIndex);
-    }
-    else {
-        printf("rec use CPU\n");
-    }
-#endif
-}
-
-CrnnNet::~CrnnNet() {
-    delete session;
-    inputNamesPtr.clear();
-    outputNamesPtr.clear();
+    useGpu = gpuIndex >= 0;
 }
 
 void CrnnNet::setNumThread(int numOfThread) {
@@ -64,15 +46,14 @@ void CrnnNet::setNumThread(int numOfThread) {
     sessionOptions.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
 }
 
-void CrnnNet::initModel(const std::string &pathStr, const std::string &keysPath) {
-#ifdef _WIN32
-    std::wstring crnnPath = strToWstr(pathStr);
-    session = new Ort::Session(env, crnnPath.c_str(), sessionOptions);
-#else
-    session = new Ort::Session(env, pathStr.c_str(), sessionOptions);
-#endif
-    inputNamesPtr = getInputNames(session);
-    outputNamesPtr = getOutputNames(session);
+void CrnnNet::initModel(const std::string &pathStr, const std::string &keysPath,
+                        const std::shared_ptr<OcrGpu> &gpuDevice) {
+    session.init(pathStr, sessionOptions, useGpu, 6, gpuDevice);
+    if (session.onGpu()) {
+        // throws here if the GPU can't run the model, so the caller can use the CPU instead
+        std::vector<float> blank(3 * dstHeight * gpuWidthStep);
+        session.run(blank, {1, 3, dstHeight, gpuWidthStep});
+    }
 
     //load keys
     std::ifstream in(keysPath.c_str());
@@ -94,11 +75,14 @@ inline static size_t argmax(ForwardIterator first, ForwardIterator last) {
     return std::distance(first, std::max_element(first, last));
 }
 
-TextLine CrnnNet::scoreToTextLine(const std::vector<float> &outputData, size_t h, size_t w) {
+TextLine CrnnNet::scoreToTextLine(const std::vector<float> &outputData, size_t h, size_t w, float paddedRatio) {
     auto keySize = keys.size();
     auto dataSize = outputData.size();
     std::string strRes;
     std::vector<float> scores;
+    std::vector<float> positions;
+    size_t charStart = 0;
+    bool inChar = false;
     size_t lastIndex = 0;
     size_t maxIndex;
     float maxValue;
@@ -115,10 +99,20 @@ TextLine CrnnNet::scoreToTextLine(const std::vector<float> &outputData, size_t h
         if (maxIndex > 0 && maxIndex < keySize && (!(i > 0 && maxIndex == lastIndex))) {
             scores.emplace_back(maxValue);
             strRes.append(keys[maxIndex]);
+            positions.emplace_back(0.f);
+            charStart = i;
+            inChar = true;
+        } else if (maxIndex != lastIndex) {
+            inChar = false;
+        }
+        if (inChar) {
+            // a character can span several steps: its middle is that of the steps so far
+            float middle = float(charStart + i + 1) / 2 / float(h) * paddedRatio;
+            positions.back() = std::min(middle, 1.f);
         }
         lastIndex = maxIndex;
     }
-    return {strRes, scores};
+    return {strRes, scores, positions};
 }
 
 TextLine CrnnNet::getTextLine(const cv::Mat &src) {
@@ -126,24 +120,23 @@ TextLine CrnnNet::getTextLine(const cv::Mat &src) {
     int dstWidth = int((float) src.cols * scale);
     cv::Mat srcResize;
     resize(src, srcResize, cv::Size(dstWidth, dstHeight));
+    float paddedRatio = 1; // how much wider the model's input is than the line
+    if (session.onGpu()) {
+        // pad to one of a few widths, so each only has to be compiled once. The gray becomes 0, as in training.
+        int paddedWidth = (dstWidth + gpuWidthStep - 1) / gpuWidthStep * gpuWidthStep;
+        cv::copyMakeBorder(srcResize, srcResize, 0, 0, 0, paddedWidth - dstWidth, cv::BORDER_CONSTANT,
+                           cv::Scalar(127.5, 127.5, 127.5));
+        paddedRatio = float(paddedWidth) / float(dstWidth);
+    }
     std::vector<float> inputTensorValues = substractMeanNormalize(srcResize, meanValues, normValues);
-    std::array<int64_t, 4> inputShape{1, srcResize.channels(), srcResize.rows, srcResize.cols};
-    auto memoryInfo = Ort::MemoryInfo::CreateCpu(OrtDeviceAllocator, OrtMemTypeCPU);
-    Ort::Value inputTensor = Ort::Value::CreateTensor<float>(memoryInfo, inputTensorValues.data(),
-                                                             inputTensorValues.size(), inputShape.data(),
-                                                             inputShape.size());
-    assert(inputTensor.IsTensor());
-    std::vector<const char *> inputNames = {inputNamesPtr.data()->get()};
-    std::vector<const char *> outputNames = {outputNamesPtr.data()->get()};
-    auto outputTensor = session->Run(Ort::RunOptions{nullptr}, inputNames.data(), &inputTensor,
-                                     inputNames.size(), outputNames.data(), outputNames.size());
+    auto outputTensor = session.run(inputTensorValues, {1, srcResize.channels(), srcResize.rows, srcResize.cols});
     assert(outputTensor.size() == 1 && outputTensor.front().IsTensor());
     std::vector<int64_t> outputShape = outputTensor[0].GetTensorTypeAndShapeInfo().GetShape();
     int64_t outputCount = std::accumulate(outputShape.begin(), outputShape.end(), 1,
                                           std::multiplies<int64_t>());
     float *floatArray = outputTensor.front().GetTensorMutableData<float>();
     std::vector<float> outputData(floatArray, floatArray + outputCount);
-    return scoreToTextLine(outputData, outputShape[1], outputShape[2]);
+    return scoreToTextLine(outputData, outputShape[1], outputShape[2], paddedRatio);
 }
 
 std::vector<TextLine> CrnnNet::getTextLines(std::vector<cv::Mat> &partImg, const char *path, const char *imgName) {

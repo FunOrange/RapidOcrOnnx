@@ -34,7 +34,10 @@ void OcrLiteImpl::enableResultTxt(const char *path, const char *imgName) {
 
 void OcrLiteImpl::setGpuIndex(int gpuIndex) {
     dbNet.setGpuIndex(gpuIndex);
+#ifndef __DIRECTML__
+    // left on the CPU with DirectML: it's a tiny model, and not used at all without doAngle
     angleNet.setGpuIndex(gpuIndex);
+#endif
     crnnNet.setGpuIndex(gpuIndex);
 }
 
@@ -42,13 +45,14 @@ bool OcrLiteImpl::initModels(const std::string &detPath, const std::string &clsP
                          const std::string &recPath, const std::string &keysPath) {
     Logger("=====Init Models=====\n");
     Logger("--- Init DbNet ---\n");
-    dbNet.initModel(detPath);
+    auto gpuDevice = std::make_shared<OcrGpu>();
+    dbNet.initModel(detPath, gpuDevice);
 
     Logger("--- Init AngleNet ---\n");
     angleNet.initModel(clsPath);
 
     Logger("--- Init CrnnNet ---\n");
-    crnnNet.initModel(recPath, keysPath);
+    crnnNet.initModel(recPath, keysPath, gpuDevice);
 
     Logger("Init Models Success!\n");
     return true;
@@ -235,8 +239,13 @@ OcrResult OcrLiteImpl::detect(const char *path, const char *imgName,
         boxPoint[1] = cv::Point(textBoxes[i].boxPoint[1].x - padding, textBoxes[i].boxPoint[1].y - padding);
         boxPoint[2] = cv::Point(textBoxes[i].boxPoint[2].x - padding, textBoxes[i].boxPoint[2].y - padding);
         boxPoint[3] = cv::Point(textBoxes[i].boxPoint[3].x - padding, textBoxes[i].boxPoint[3].y - padding);
+        if (angles[i].index == 1) {
+            // it was read upside down, from the box's end to its start
+            for (float &position: textLines[i].charPositions) position = 1 - position;
+        }
         TextBlock textBlock{boxPoint, textBoxes[i].score, angles[i].index, angles[i].score,
-                            angles[i].time, textLines[i].text, textLines[i].charScores, textLines[i].time,
+                            angles[i].time, textLines[i].text, textLines[i].charScores,
+                            textLines[i].charPositions, textLines[i].time,
                             angles[i].time + textLines[i].time};
         textBlocks.emplace_back(textBlock);
     }

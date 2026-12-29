@@ -33,11 +33,12 @@ if %flag% == 1 (
 else (set MT_ENABLED="False")
 echo.
 
-echo "onnxruntime: 1)CPU (default), 2)GPU (cuda)"
+echo "onnxruntime: 1)CPU (default), 2)GPU (cuda), 3)GPU (DirectML)"
 echo "Note: Example project uses CPU version by default. CUDA version is only supported for x64 and must be downloaded separately."
 set /p flag=
 if %flag% == 1 (set ONNX_TYPE="CPU")^
 else if %flag% == 2 (set ONNX_TYPE="CUDA")^
+else if %flag% == 3 (set ONNX_TYPE="DIRECTML")^
 else (echo Input Error!)
 echo.
 
